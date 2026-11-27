@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BAS 音频可视化生成器 &amp; 无缝分段预览台</title>
+  <!-- INLINE_STYLE -->
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">BAS</span>
+        <div>
+          <h1>BAS 音频可视化生成器</h1>
+          <p class="subtitle">纯 JS 音频频谱分析 · 柱状 / 极坐标 / 鼓点描边 · 零空隙无缝弹幕分割</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <label class="file-btn">
+          <input type="file" id="audioFileInput" accept="audio/*" />
+          <span>加载音频文件</span>
+        </label>
+        <button type="button" id="loadDemoBtn" class="btn btn-secondary">
+          加载内置演示电音 (12s)
+        </button>
+        <button type="button" id="regenerateBtn" class="btn btn-secondary">
+          重新生成 BAS
+        </button>
+        <button type="button" id="exportAllTxtTopBtn" class="btn btn-primary" disabled>
+          一键打包导出纯净 BAS (.txt)
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Left: Stage + Audio Bar + Seamless Chunk Timeline -->
+      <section class="stage-column">
+        <div class="stage-card">
+          <div class="stage-header">
+            <div class="hud-pills">
+              <span class="hud-pill" id="trackNameBadge">未加载音频</span>
+              <span class="hud-pill hud-accent" id="activeChunkBadge">当前弹幕: -</span>
+              <span class="hud-pill" id="timeHudBadge">00:00.00 / 00:00.00</span>
+            </div>
+            <label class="toggle-inline">
+              <input type="checkbox" id="showGridToggle" checked />
+              <span>参考网格</span>
+            </label>
+          </div>
+
+          <div class="stage-viewport" id="stageViewport">
+            <div class="stage-grid" id="stageGrid"></div>
+            <div class="stage-bas-container" id="basContainer"></div>
+            <div class="stage-empty" id="stageEmpty">正在准备演示音频与 BAS 运行时…</div>
+          </div>
+
+          <div class="player-bar">
+            <button type="button" id="playPauseBtn" class="btn btn-primary btn-play" disabled>
+              播放
+            </button>
+            <div class="seek-wrap">
+              <input type="range" id="seekSlider" min="0" max="100" step="0.01" value="0" aria-label="播放进度" />
+            </div>
+            <div class="volume-wrap">
+              <label for="volumeSlider">音量</label>
+              <input type="range" id="volumeSlider" min="0" max="1" step="0.02" value="0.85" />
+            </div>
+          </div>
+        </div>
+
+        <div class="timeline-card">
+          <div class="card-head">
+            <h2>弹幕分段接缝时间轴</h2>
+            <span class="hint">点击任意分段跳转到接缝前 1.5s 检查无缝衔接效果</span>
+          </div>
+          <div class="timeline-strip" id="timelineStrip"></div>
+          <div class="timeline-legend" id="timelineLegend"></div>
+        </div>
+      </section>
+
+      <!-- Right: Parameters + Segmented Chunks + Export -->
+      <aside class="controls-column">
+        <div class="panel-card">
+          <h2>1. 可视化特效与分析参数</h2>
+
+          <div class="form-grid">
+            <label class="field field-full">
+              <span>可视化特效类型</span>
+              <select id="effectSelect">
+                <option value="bar">柱状频谱（伸缩倍增 / 3D压扁 / 分段LED）</option>
+                <option value="polar">极坐标频谱（圆形放射 + 低频脉冲环）</option>
+                <option value="beat_stroke">鼓点描边生长（圆弧倍增 + 贝塞尔波浪）</option>
+              </select>
+            </label>
+
+            <div class="field">
+              <div class="field-head">
+                <label for="bandsInput">频段数量</label>
+                <span class="num-wrap"><input type="number" id="bandsNum" class="num-input" step="1" value="24" aria-label="频段数量数值" /></span>
+              </div>
+              <input type="range" id="bandsInput" min="4" max="64" step="1" value="24" />
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <label for="fpsInput">采样帧率</label>
+                <span class="num-wrap"><input type="number" id="fpsNum" class="num-input" step="1" value="10" aria-label="采样帧率数值" /><span>fps</span></span>
+              </div>
+              <input type="range" id="fpsInput" min="2" max="30" step="1" value="10" />
+            </div>
+
+            <label class="field">
+              <span>上升响应 (<strong id="attackVal">0.78</strong>)</span>
+              <input type="range" id="attackInput" min="0.05" max="1" step="0.02" value="0.78" />
+            </label>
+
+            <label class="field">
+              <span>回落阻尼 (<strong id="releaseVal">0.35</strong>)</span>
+              <input type="range" id="releaseInput" min="0.05" max="1" step="0.02" value="0.35" />
+            </label>
+
+            <div class="field">
+              <div class="field-head">
+                <label for="thinInput">抽稀容差</label>
+                <span class="num-wrap"><input type="number" id="thinNum" class="num-input" step="0.02" value="0.12" aria-label="抽稀容差数值" /></span>
+              </div>
+              <input type="range" id="thinInput" min="0" max="2" step="0.02" value="0.12" />
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <label for="alphaInput">透明度</label>
+                <span class="num-wrap"><input type="number" id="alphaNum" class="num-input" step="0.05" value="1" aria-label="透明度数值" /></span>
+              </div>
+              <input type="range" id="alphaInput" min="0.05" max="1" step="0.05" value="1" />
+            </div>
+
+            <label class="field">
+              <span>起始颜色</span>
+              <input type="color" id="colorStartInput" value="#56D9FF" />
+            </label>
+
+            <label class="field">
+              <span>结束颜色</span>
+              <input type="color" id="colorEndInput" value="#FF6EC7" />
+            </label>
+          </div>
+
+          <div class="sub-panel" id="sharedStageHeightRow">
+            <div class="form-grid">
+              <div class="field">
+                <div class="field-head">
+                  <label for="areaWidthInput">最大宽度</label>
+                  <span class="num-wrap"><input type="number" id="areaWidthNum" class="num-input" step="any" value="80" aria-label="最大宽度百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="areaWidthInput" min="1" max="100" step="1" value="80" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="areaLeftInput">起始 X 位置</label>
+                  <span class="num-wrap"><input type="number" id="areaLeftNum" class="num-input" step="any" value="10" aria-label="起始X位置百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="areaLeftInput" min="0" max="100" step="1" value="10" />
+              </div>
+
+              <label class="field field-full toggle-inline">
+                <input type="checkbox" id="autoCenterXInput" checked />
+                <span>水平自动居中（取消勾选或直接修改 X 可自由定位）</span>
+              </label>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="maxHeightInput">最大幅度 / 高度</label>
+                  <span class="num-wrap"><input type="number" id="maxHeightNum" class="num-input" step="any" value="42" aria-label="最大幅度百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="maxHeightInput" min="1" max="100" step="1" value="42" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="baseYInput">基准 Y 位置</label>
+                  <span class="num-wrap"><input type="number" id="baseYNum" class="num-input" step="any" value="88" aria-label="基准Y位置百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="baseYInput" min="0" max="100" step="1" value="88" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Bar Spectrum Options -->
+          <div class="sub-panel" id="barExtraPanel">
+            <div class="form-grid">
+              <label class="field field-full">
+                <span>柱状渲染模式</span>
+                <select id="modeSelect">
+                  <option value="telescoping">伸缩倍增柱（连续高度 · 等宽不变形 · 无遮罩）</option>
+                  <option value="rotateX">3D 压扁单段柱（rotateX · 最省字数）</option>
+                  <option value="led">分段 LED 均衡器（经典格子 · 支持峰值回落）</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>排列方式</span>
+                <select id="layoutSelect">
+                  <option value="bottom">底部向上</option>
+                  <option value="mirror">上下镜像对称</option>
+                </select>
+              </label>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="barWidthRatioInput">柱宽占比</label>
+                  <span class="num-wrap"><input type="number" id="barWidthRatioNum" class="num-input" step="1" value="72" aria-label="柱宽占比百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="barWidthRatioInput" min="30" max="100" step="1" value="72" />
+              </div>
+            </div>
+
+            <div class="led-extra" id="ledExtraRow" hidden>
+              <label class="field">
+                <span>LED 格子行数 (<strong id="ledRowsVal">8</strong>)</span>
+                <input type="range" id="ledRowsInput" min="3" max="24" step="1" value="8" />
+              </label>
+              <label class="toggle-inline">
+                <input type="checkbox" id="peakHoldInput" checked />
+                <span>启用峰值延迟回落块 (Peak Hold)</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Polar Spectrum Options -->
+          <div class="sub-panel" id="polarExtraPanel" hidden>
+            <div class="form-grid">
+              <label class="field field-full">
+                <span>极坐标样式</span>
+                <select id="polarStyleSelect">
+                  <option value="bars">放射伸缩柱（3 段倍增等宽射线）</option>
+                  <option value="dots">放射粒子 / 悬浮块（超省字符）</option>
+                </select>
+              </label>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="polarInnerInput">内圆半径</label>
+                  <span class="num-wrap"><input type="number" id="polarInnerNum" class="num-input" step="any" value="15" aria-label="内圆半径百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="polarInnerInput" min="0" max="60" step="1" value="15" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="polarRayInput">最大射线长度</label>
+                  <span class="num-wrap"><input type="number" id="polarRayNum" class="num-input" step="any" value="24" aria-label="最大射线长度百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="polarRayInput" min="1" max="100" step="1" value="24" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="polarCxInput">圆心 X</label>
+                  <span class="num-wrap"><input type="number" id="polarCxNum" class="num-input" step="any" value="50" aria-label="圆心X百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="polarCxInput" min="0" max="100" step="1" value="50" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="polarCyInput">圆心 Y</label>
+                  <span class="num-wrap"><input type="number" id="polarCyNum" class="num-input" step="any" value="50" aria-label="圆心Y百分比" /><span>%</span></span>
+                </div>
+                <input type="range" id="polarCyInput" min="0" max="100" step="1" value="50" />
+              </div>
+
+              <div class="field field-full">
+                <div class="field-head">
+                  <label for="polarRotInput">起始旋转角度</label>
+                  <span class="num-wrap"><input type="number" id="polarRotNum" class="num-input" step="any" value="0" aria-label="起始旋转角度" /><span>°</span></span>
+                </div>
+                <input type="range" id="polarRotInput" min="-360" max="360" step="5" value="0" />
+              </div>
+
+              <label class="field toggle-inline">
+                <input type="checkbox" id="polarSymmetricInput" checked />
+                <span>左右镜像对称频谱</span>
+              </label>
+
+              <label class="field toggle-inline">
+                <input type="checkbox" id="polarBassRingInput" checked />
+                <span>中心低频脉冲环</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Universal Beat Stroke Overlay Toggle -->
+          <div class="sub-panel" id="overlayBeatRow">
+            <label class="toggle-inline">
+              <input type="checkbox" id="overlayBeatStrokeInput" />
+              <span>叠加「鼓点描边生长」特效（跟随低频鼓点自动触发）</span>
+            </label>
+          </div>
+
+          <!-- Beat Stroke Options -->
+          <div class="sub-panel" id="beatStrokeExtraPanel" hidden>
+            <div class="form-grid">
+              <label class="field field-full">
+                <span>鼓点描边图形组合</span>
+                <select id="strokeStyleSelect">
+                  <option value="both">混合交替（圆弧倍增环 + 贝塞尔波浪）</option>
+                  <option value="arc">仅圆弧倍增生长环</option>
+                  <option value="wave">仅贝塞尔波浪描边</option>
+                </select>
+              </label>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="beatSensInput">鼓点灵敏度</label>
+                  <span class="num-wrap"><input type="number" id="beatSensNum" class="num-input" step="0.02" value="1.32" aria-label="鼓点灵敏度数值" /></span>
+                </div>
+                <input type="range" id="beatSensInput" min="1.02" max="2.5" step="0.02" value="1.32" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="beatGapInput">最小触发间隔</label>
+                  <span class="num-wrap"><input type="number" id="beatGapNum" class="num-input" step="20" value="380" aria-label="最小触发间隔毫秒" /><span>ms</span></span>
+                </div>
+                <input type="range" id="beatGapInput" min="120" max="2000" step="20" value="380" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="strokeWidthInput">描边线宽</label>
+                  <span class="num-wrap"><input type="number" id="strokeWidthNum" class="num-input" step="0.5" value="3.5" aria-label="描边线宽像素" /><span>px</span></span>
+                </div>
+                <input type="range" id="strokeWidthInput" min="0.5" max="16" step="0.5" value="3.5" />
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <label for="strokeDurInput">单次生长时长</label>
+                  <span class="num-wrap"><input type="number" id="strokeDurNum" class="num-input" step="50" value="950" aria-label="单次生长时长毫秒" /><span>ms</span></span>
+                </div>
+                <input type="range" id="strokeDurInput" min="150" max="4000" step="50" value="950" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <h2>2. B站弹幕无缝分割</h2>
+          <div class="form-grid">
+            <label class="field">
+              <span>分割策略</span>
+              <select id="splitModeSelect">
+                <option value="maxChars">按单条字符上限自动二分（推荐）</option>
+                <option value="duration">按固定时长切片</option>
+              </select>
+            </label>
+
+            <div class="field" id="maxCharsField">
+              <div class="field-head">
+                <label for="maxCharsInput">单条字符上限</label>
+                <span class="num-wrap"><input type="number" id="maxCharsNum" class="num-input num-input-wide" step="500" value="15000" aria-label="单条字符上限" /></span>
+              </div>
+              <input type="range" id="maxCharsInput" min="1000" max="200000" step="500" value="15000" />
+            </div>
+
+            <div class="field" id="chunkDurField" hidden>
+              <div class="field-head">
+                <label for="chunkDurInput">单段时长</label>
+                <span class="num-wrap"><input type="number" id="chunkDurNum" class="num-input" step="0.5" value="3" aria-label="单段时长秒" /><span>s</span></span>
+              </div>
+              <input type="range" id="chunkDurInput" min="0.5" max="60" step="0.5" value="3" />
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <label for="overlapInput">无缝重叠延拓</label>
+                <span class="num-wrap"><input type="number" id="overlapNum" class="num-input" step="5" value="35" aria-label="无缝重叠延拓毫秒" /><span>ms</span></span>
+              </div>
+              <input type="range" id="overlapInput" min="0" max="500" step="5" value="35" />
+            </div>
+
+            <label class="field field-full toggle-inline">
+              <input type="checkbox" id="smartSnapInput" checked />
+              <span>低能量/低变化帧智能对齐切分点（减少视觉切缝）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="card-head">
+            <h2>3. 分段结果与一键打包导出</h2>
+            <div class="export-actions">
+              <button type="button" id="exportTxtBtn" class="btn btn-primary btn-sm" disabled>一键打包纯净 TXT</button>
+              <button type="button" id="copyAllTxtBtn" class="btn btn-secondary btn-sm" disabled>一键复制纯净 BAS</button>
+              <button type="button" id="exportSegmentedTxtBtn" class="btn btn-secondary btn-sm" disabled title="每段单独生成一个 .txt 文件（首行 // 标注开始毫秒），全部打包为 .zip">导出分段压缩包 (.zip)</button>
+              <button type="button" id="exportJsonBtn" class="btn btn-secondary btn-sm" disabled>导出 JSON</button>
+            </div>
+          </div>
+
+          <div class="stats-grid" id="statsGrid">
+            <div class="stat-box"><span>总分段数</span><strong id="statChunks">-</strong></div>
+            <div class="stat-box"><span>最大单段字符</span><strong id="statMaxChars">-</strong></div>
+            <div class="stat-box"><span>总字符数</span><strong id="statTotalChars">-</strong></div>
+            <div class="stat-box"><span>字符预算状态</span><strong id="statStatus">-</strong></div>
+          </div>
+
+          <div class="chunk-list" id="chunkList"></div>
+
+          <label class="code-label" for="codePreview">
+            当前选中分段 BAS 源码 (<span id="selectedChunkTitle">-</span>)
+          </label>
+          <textarea id="codePreview" spellcheck="false" readonly aria-label="BAS 代码预览"></textarea>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <audio id="audioPlayer" preload="auto"></audio>
+
+  <!-- INLINE_SCRIPTS -->
+</body>
+</html>
